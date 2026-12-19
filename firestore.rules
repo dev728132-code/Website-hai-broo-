@@ -1,0 +1,719 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerEmail() {
+      return isVerifiedUser()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'dev728132@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwnerEmail() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isSignedInOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'authProvider',
+          'deviceId',
+          'soundEnabled',
+          'subscriptionPlan',
+          'subscriptionStatus',
+          'subscriptionActivatedAtMs',
+          'subscriptionExpiresAtMs',
+          'activatedBy',
+          'isSuspended',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'authProvider',
+          'deviceId',
+          'soundEnabled',
+          'subscriptionPlan',
+          'subscriptionStatus',
+          'subscriptionActivatedAtMs',
+          'subscriptionExpiresAtMs',
+          'activatedBy',
+          'isSuspended',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.authProvider is string
+        && data.authProvider in ['google', 'password']
+        && data.deviceId is string
+        && data.deviceId.size() >= 15
+        && data.deviceId.size() <= 20
+        && data.deviceId.matches('^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$')
+        && data.soundEnabled is bool
+        && data.subscriptionPlan is string
+        && data.subscriptionPlan in ['none', '1h_129', '1d_259', 'custom']
+        && data.subscriptionStatus is string
+        && data.subscriptionStatus in ['inactive', 'active', 'expired', 'revoked']
+        && data.subscriptionActivatedAtMs is int
+        && data.subscriptionActivatedAtMs >= 0
+        && data.subscriptionExpiresAtMs is int
+        && data.subscriptionExpiresAtMs >= 0
+        && data.activatedBy is string
+        && data.activatedBy.size() <= 254
+        && data.isSuspended is bool
+        && data.lastLoginAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSettledRound(data, userId, roundId) {
+      return data.keys().hasAll([
+          'roundId',
+          'uid',
+          'issueNumber',
+          'period3',
+          'prediction',
+          'predNum',
+          'predNum2',
+          'actualNum',
+          'actualFamily',
+          'outcome',
+          'streakAtSettle',
+          'confidence',
+          'settledTimeLabel',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'roundId',
+          'uid',
+          'issueNumber',
+          'period3',
+          'prediction',
+          'predNum',
+          'predNum2',
+          'actualNum',
+          'actualFamily',
+          'outcome',
+          'streakAtSettle',
+          'confidence',
+          'settledTimeLabel',
+          'createdAt'
+        ])
+        && data.roundId is string
+        && data.roundId == roundId
+        && data.roundId.size() >= 6
+        && data.roundId.size() <= 32
+        && data.roundId.matches('^[0-9]+$')
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.issueNumber is string
+        && data.issueNumber == roundId
+        && data.issueNumber.size() >= 6
+        && data.issueNumber.size() <= 32
+        && data.issueNumber.matches('^[0-9]+$')
+        && data.period3 is string
+        && data.period3.size() >= 1
+        && data.period3.size() <= 6
+        && data.period3.matches('^[0-9]+$')
+        && data.prediction is string
+        && data.prediction in ['BIG', 'SMALL']
+        && data.predNum is int
+        && data.predNum >= 0
+        && data.predNum <= 9
+        && data.predNum2 is int
+        && data.predNum2 >= 0
+        && data.predNum2 <= 9
+        && data.predNum != data.predNum2
+        && data.actualNum is int
+        && data.actualNum >= 0
+        && data.actualNum <= 9
+        && data.actualFamily is string
+        && data.actualFamily in ['BIG', 'SMALL']
+        && data.outcome is string
+        && data.outcome in ['win', 'loss', 'jackpot', 'skipped']
+        && data.streakAtSettle is int
+        && data.streakAtSettle >= 0
+        && data.streakAtSettle <= 10000
+        && data.confidence is number
+        && data.confidence >= 0
+        && data.confidence <= 100
+        && data.settledTimeLabel is string
+        && data.settledTimeLabel.size() >= 1
+        && data.settledTimeLabel.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubscriptionRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId',
+          'uid',
+          'email',
+          'displayName',
+          'deviceId',
+          'planId',
+          'amountInr',
+          'paymentRef',
+          'status',
+          'adminNote',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId',
+          'uid',
+          'email',
+          'displayName',
+          'deviceId',
+          'planId',
+          'amountInr',
+          'paymentRef',
+          'status',
+          'adminNote',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.requestId is string
+        && data.requestId == requestId
+        && data.requestId.size() >= 1
+        && data.requestId.size() <= 128
+        && data.requestId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.deviceId is string
+        && data.deviceId.size() >= 15
+        && data.deviceId.size() <= 20
+        && data.deviceId.matches('^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$')
+        && data.planId is string
+        && data.planId in ['1h_129', '1d_259']
+        && data.amountInr is int
+        && (
+          (data.planId == '1h_129' && data.amountInr == 129) ||
+          (data.planId == '1d_259' && data.amountInr == 259)
+        )
+        && data.paymentRef is string
+        && data.paymentRef.size() <= 80
+        && data.status is string
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.adminNote is string
+        && data.adminNote.size() <= 200
+        && data.reviewedBy is string
+        && data.reviewedBy.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentConfig(data, configId) {
+      return data.keys().hasAll([
+          'configId',
+          'upiId',
+          'payeeName',
+          'qrImageUrl',
+          'instructions',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'configId',
+          'upiId',
+          'payeeName',
+          'qrImageUrl',
+          'instructions',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.configId is string
+        && data.configId == configId
+        && data.configId == 'payment'
+        && data.upiId is string
+        && data.upiId.size() <= 120
+        && data.payeeName is string
+        && data.payeeName.size() <= 80
+        && data.qrImageUrl is string
+        && data.qrImageUrl.size() <= 500
+        && data.instructions is string
+        && data.instructions.size() <= 300
+        && data.updatedBy is string
+        && data.updatedBy.size() >= 3
+        && data.updatedBy.size() <= 254
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string
+        && data.uid == adminUid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLicenseKey(data, keyCode) {
+      return data.keys().hasAll([
+          'keyCode',
+          'label',
+          'durationMinutes',
+          'maxDevices',
+          'usedCount',
+          'isRevoked',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'keyCode',
+          'label',
+          'durationMinutes',
+          'maxDevices',
+          'usedCount',
+          'isRevoked',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keyCode is string
+        && data.keyCode == keyCode
+        && data.keyCode.size() >= 8
+        && data.keyCode.size() <= 40
+        && data.keyCode.matches('^[A-Z0-9\\-]+$')
+        && data.label is string
+        && data.label.size() <= 80
+        && data.durationMinutes is int
+        && data.durationMinutes >= 1
+        && data.durationMinutes <= 432000
+        && data.maxDevices is int
+        && data.maxDevices >= 1
+        && data.maxDevices <= 500
+        && data.usedCount is int
+        && data.usedCount >= 0
+        && data.usedCount <= data.maxDevices
+        && data.isRevoked is bool
+        && data.createdBy is string
+        && data.createdBy.size() >= 3
+        && data.createdBy.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKeyRedemption(data, keyCode, deviceId) {
+      return data.keys().hasAll([
+          'keyCode',
+          'uid',
+          'email',
+          'deviceId',
+          'activatedAtMs',
+          'expiresAtMs',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'keyCode',
+          'uid',
+          'email',
+          'deviceId',
+          'activatedAtMs',
+          'expiresAtMs',
+          'createdAt'
+        ])
+        && data.keyCode is string
+        && data.keyCode == keyCode
+        && data.keyCode.size() >= 8
+        && data.keyCode.size() <= 40
+        && data.keyCode.matches('^[A-Z0-9\\-]+$')
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.deviceId is string
+        && data.deviceId == deviceId
+        && data.deviceId.size() >= 15
+        && data.deviceId.size() <= 20
+        && data.deviceId.matches('^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$')
+        && data.activatedAtMs is int
+        && data.activatedAtMs > 0
+        && data.expiresAtMs is int
+        && data.expiresAtMs > data.activatedAtMs
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserKeyActivationWithKey(existingData, incomingData, keyCode) {
+      let keyDoc = get(/databases/$(database)/documents/licenseKeys/$(keyCode)).data;
+      let redPath = /databases/$(database)/documents/licenseKeys/$(keyCode)/redemptions/$(existingData.deviceId);
+      return !keyDoc.isRevoked
+        && (
+          (exists(redPath) && get(redPath).data.uid == request.auth.uid && keyDoc.usedCount <= keyDoc.maxDevices) ||
+          (!exists(redPath) && keyDoc.usedCount < keyDoc.maxDevices)
+        )
+        && (incomingData.subscriptionExpiresAtMs - incomingData.subscriptionActivatedAtMs)
+           <= (keyDoc.durationMinutes * 60000 + 60000)
+        && existsAfter(redPath)
+        && getAfter(redPath).data.uid == request.auth.uid
+        && getAfter(redPath).data.expiresAtMs == incomingData.subscriptionExpiresAtMs;
+    }
+
+    function isValidUserKeyActivation(existingData, incomingData) {
+      return (!('isSuspended' in existingData) || existingData.isSuspended == false)
+        && incomingData.subscriptionPlan == 'custom'
+        && incomingData.subscriptionStatus == 'active'
+        && incomingData.isSuspended == false
+        && incomingData.subscriptionActivatedAtMs > 0
+        && incomingData.subscriptionExpiresAtMs > incomingData.subscriptionActivatedAtMs
+        && incomingData.activatedBy is string
+        && incomingData.activatedBy.matches('^KEY:[A-Z0-9\\-]{8,40}$')
+        && incomingData.diff(existingData).affectedKeys().hasOnly([
+          'subscriptionPlan',
+          'subscriptionStatus',
+          'subscriptionActivatedAtMs',
+          'subscriptionExpiresAtMs',
+          'activatedBy',
+          'updatedAt'
+        ])
+        && exists(/databases/$(database)/documents/licenseKeys/$(incomingData.activatedBy.split(':')[1]))
+        && isValidUserKeyActivationWithKey(existingData, incomingData, incomingData.activatedBy.split(':')[1]);
+    }
+
+    function isValidKeyUsageIncrementWithUser(keyCode) {
+      let userData = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let userDevice = userData.deviceId;
+      return (!('isSuspended' in userData) || userData.isSuspended == false)
+        && existsAfter(/databases/$(database)/documents/licenseKeys/$(keyCode)/redemptions/$(userDevice))
+        && getAfter(/databases/$(database)/documents/licenseKeys/$(keyCode)/redemptions/$(userDevice)).data.uid == request.auth.uid;
+    }
+
+    function isValidKeyUsageIncrement(keyCode) {
+      return !existing().isRevoked
+        && existing().usedCount < existing().maxDevices
+        && incoming().usedCount == existing().usedCount + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt'])
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isValidKeyUsageIncrementWithUser(keyCode);
+    }
+
+    function isValidRedemptionCreateChecked(keyCode, deviceId) {
+      let keyPath = /databases/$(database)/documents/licenseKeys/$(keyCode);
+      let keyData = get(keyPath).data;
+      let userData = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return !keyData.isRevoked
+        && keyData.usedCount < keyData.maxDevices
+        && userData.deviceId == deviceId
+        && (!('isSuspended' in userData) || userData.isSuspended == false)
+        && (incoming().expiresAtMs - incoming().activatedAtMs) <= (keyData.durationMinutes * 60000 + 60000)
+        && getAfter(keyPath).data.usedCount == keyData.usedCount + 1;
+    }
+
+    function isValidRedemptionCreate(keyCode, deviceId) {
+      return exists(/databases/$(database)/documents/licenseKeys/$(keyCode))
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isValidRedemptionCreateChecked(keyCode, deviceId);
+    }
+
+    function isValidRedemptionUpdateChecked(keyCode, deviceId) {
+      let keyData = get(/databases/$(database)/documents/licenseKeys/$(keyCode)).data;
+      let userData = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return !keyData.isRevoked
+        && keyData.usedCount <= keyData.maxDevices
+        && userData.deviceId == deviceId
+        && (!('isSuspended' in userData) || userData.isSuspended == false)
+        && (incoming().expiresAtMs - incoming().activatedAtMs) <= (keyData.durationMinutes * 60000 + 60000);
+    }
+
+    function isValidRedemptionUpdate(keyCode, deviceId) {
+      return exists(/databases/$(database)/documents/licenseKeys/$(keyCode))
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isValidRedemptionUpdateChecked(keyCode, deviceId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isSignedInOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isSignedInOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().subscriptionPlan == 'none'
+        && incoming().subscriptionStatus == 'inactive'
+        && incoming().subscriptionActivatedAtMs == 0
+        && incoming().subscriptionExpiresAtMs == 0
+        && incoming().activatedBy == ''
+        && incoming().isSuspended == false
+        && incoming().lastLoginAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (isSignedInOwner(userId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['soundEnabled', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastLoginAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'authProvider', 'lastLoginAt', 'updatedAt']) ||
+            isValidUserKeyActivation(existing(), incoming()) ||
+            (
+              (!('deviceId' in existing()) || !(existing().deviceId is string) || !existing().deviceId.matches('^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$')) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['deviceId', 'displayName', 'lastLoginAt', 'updatedAt'])
+            ) ||
+            (
+              !existing().keys().hasAll([
+                'uid',
+                'email',
+                'displayName',
+                'authProvider',
+                'deviceId',
+                'soundEnabled',
+                'subscriptionPlan',
+                'subscriptionStatus',
+                'subscriptionActivatedAtMs',
+                'subscriptionExpiresAtMs',
+                'activatedBy',
+                'isSuspended',
+                'lastLoginAt',
+                'createdAt',
+                'updatedAt'
+              ])
+              && (!('deviceId' in existing()) || !(existing().deviceId is string) || !existing().deviceId.matches('^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$') || incoming().deviceId == existing().deviceId)
+              && (('subscriptionPlan' in existing()) ? incoming().subscriptionPlan == existing().subscriptionPlan : incoming().subscriptionPlan == 'none')
+              && (('subscriptionStatus' in existing()) ? incoming().subscriptionStatus == existing().subscriptionStatus : incoming().subscriptionStatus == 'inactive')
+              && (('subscriptionActivatedAtMs' in existing()) ? incoming().subscriptionActivatedAtMs == existing().subscriptionActivatedAtMs : incoming().subscriptionActivatedAtMs == 0)
+              && (('subscriptionExpiresAtMs' in existing()) ? incoming().subscriptionExpiresAtMs == existing().subscriptionExpiresAtMs : incoming().subscriptionExpiresAtMs == 0)
+              && (('activatedBy' in existing()) ? incoming().activatedBy == existing().activatedBy : incoming().activatedBy == '')
+              && (('isSuspended' in existing()) ? incoming().isSuspended == existing().isSuspended : incoming().isSuspended == false)
+            )
+          )) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'subscriptionPlan',
+            'subscriptionStatus',
+            'subscriptionActivatedAtMs',
+            'subscriptionExpiresAtMs',
+            'activatedBy',
+            'isSuspended',
+            'deviceId',
+            'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /rounds/{roundId} {
+        allow get: if isValidId(userId)
+          && isValidId(roundId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId)
+          && (isAdmin() || (isOwner(userId) && existing().uid == request.auth.uid));
+        allow create: if isValidId(userId)
+          && isValidId(roundId)
+          && isOwner(userId)
+          && isValidSettledRound(incoming(), userId, roundId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId)
+          && isValidId(roundId)
+          && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /subscriptionRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || isVerifiedUser();
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidSubscriptionRequest(incoming(), requestId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().reviewedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidSubscriptionRequest(incoming(), requestId)
+        && incoming().uid == existing().uid
+        && incoming().requestId == existing().requestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'adminNote',
+          'reviewedBy',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(configId)
+        && configId == 'payment'
+        && isAdmin()
+        && isValidPaymentConfig(incoming(), configId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'payment'
+        && isAdmin()
+        && isValidPaymentConfig(incoming(), configId)
+        && incoming().configId == existing().configId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'upiId',
+          'payeeName',
+          'qrImageUrl',
+          'instructions',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid)
+        && isOwnerEmail()
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid)
+        && isOwnerEmail();
+    }
+
+    match /licenseKeys/{keyCode} {
+      allow get: if isValidId(keyCode) && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(keyCode)
+        && isAdmin()
+        && isValidLicenseKey(incoming(), keyCode)
+        && incoming().usedCount == 0
+        && incoming().isRevoked == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(keyCode)
+        && isValidLicenseKey(incoming(), keyCode)
+        && incoming().keyCode == existing().keyCode
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSignedIn() && isValidKeyUsageIncrement(keyCode)) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label',
+            'durationMinutes',
+            'maxDevices',
+            'isRevoked',
+            'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(keyCode) && isAdmin();
+
+      match /redemptions/{deviceId} {
+        allow get: if isValidId(keyCode)
+          && isValidId(deviceId)
+          && (isAdmin() || (isSignedIn() && (resource == null || existing().uid == request.auth.uid)));
+        allow list: if isValidId(keyCode) && isAdmin();
+        allow create: if isValidId(keyCode)
+          && isValidId(deviceId)
+          && isSignedIn()
+          && isValidKeyRedemption(incoming(), keyCode, deviceId)
+          && incoming().createdAt == request.time
+          && isValidRedemptionCreate(keyCode, deviceId);
+        allow update: if isValidId(keyCode)
+          && isValidId(deviceId)
+          && isSignedIn()
+          && isValidKeyRedemption(incoming(), keyCode, deviceId)
+          && existing().uid == request.auth.uid
+          && incoming().keyCode == existing().keyCode
+          && incoming().uid == existing().uid
+          && incoming().deviceId == existing().deviceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'activatedAtMs', 'expiresAtMs'])
+          && isValidRedemptionUpdate(keyCode, deviceId);
+        allow delete: if isValidId(keyCode)
+          && isValidId(deviceId)
+          && isAdmin();
+      }
+    }
+  }
+}

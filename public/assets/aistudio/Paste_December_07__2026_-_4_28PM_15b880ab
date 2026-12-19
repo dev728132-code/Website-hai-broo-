@@ -1,0 +1,951 @@
+/* ═══════════════════════════════════════════════════════════════════
+   AERIX PATTERN ENGINE v9.0 — PURE LOGIC MODULE
+   ─ No UI · No Firebase · No DOM · No CSS
+   ─ 35 pattern detectors · anti-repeat · trend-following · adaptive
+   ─ Only needs: draw history array [{num, issue}, ...] newest-first
+   ═══════════════════════════════════════════════════════════════════ */
+
+const PATTERN_AI = (function () {
+  'use strict';
+
+  // ═══════════════ STATE ═══════════════
+  let history = [];              // [{num, size, issue}] newest-first
+  let ledger = {};               // period -> {num, size, conf}
+  let ledgerOrder = [];          // order of periods (max 30)
+  let outcomes = [];             // [{period, predictedSize, actual, correct}]
+  let detPerf = {};              // detector tag -> {hit, miss} (adaptive)
+
+  // ═══════════════ CONFIG ═══════════════
+  const CFG = {
+    MIN_HISTORY: 8,
+    LEDGER_MAX: 30,
+    NGRAM_SIZE: [2, 3, 4, 5, 6, 7, 8],
+    NGRAM_NUM: [2, 3, 4, 5, 6, 7],
+    MARKOV_ORDERS: [1, 2, 3, 4, 5, 6, 7],
+    FP_LEN: 10,
+    SIM_WIN: 8,
+    SKIP_MARGIN_MIN: 0.015,
+    SKIP_CLARITY_MIN: 0.06,
+    SKIP_ACTIVE_MIN: 3,
+    ANTI_WINDOW_STRONG: 3,   // last 3 predictions strongly penalized
+    ANTI_WINDOW_SOFT: 6      // last 6 predictions softly penalized
+  };
+
+  // ═══════════════ UTILS ═══════════════
+  const sz = () => history.map(h => h.size);
+  const nm = () => history.map(h => h.num);
+  const flip = s => (s === 'BIG' ? 'SMALL' : 'BIG');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const bigCount = arr => arr.filter(x => x === 'BIG').length;
+
+  // ═══════════════ MATRIX BUILDER ═══════════════
+  const M = {};
+
+  function incSz(map, key, outcome) {
+    if (!map[key]) map[key] = { BIG: 0, SMALL: 0 };
+    map[key][outcome]++;
+  }
+  function incNum(map, key, num) {
+    if (!map[key]) {
+      map[key] = { BIG: 0, SMALL: 0, nums: {} };
+      for (let i = 0; i < 10; i++) map[key].nums[i] = 0;
+    }
+    map[key][num]++;
+    map[key][num >= 5 ? 'BIG' : 'SMALL']++;
+  }
+
+  function buildMatrices() {
+    M.markovSize = {};
+    M.markovNum = {};
+    M.ngramSize = {};
+    M.ngramNum = {};
+    M.streak = {};
+    M.reversal = {};
+    M.fingerprint = {};
+    M.momentum = {};
+    M.sector = {};
+    M.pairFreq = {};
+    M.gapMap = {};
+
+    const S = sz(), N = nm();
+    if (S.length < CFG.MIN_HISTORY) return;
+
+    // ── MARKOV chains (1-7 order) ──
+    for (const order of CFG.MARKOV_ORDERS) {
+      if (N.length < order + 2) continue;
+      if (!M.markovSize[order]) M.markovSize[order] = {};
+      if (!M.markovNum[order]) M.markovNum[order] = {};
+      for (let i = 1; i <= N.length - order; i++) {
+        const stateKey = N.slice(i, i + order).join('-');
+        incSz(M.markovSize[order], stateKey, S[i - 1]);
+        incNum(M.markovNum[order], stateKey, N[i - 1]);
+      }
+    }
+
+    // ── SIZE N-GRAMS ──
+    for (const order of CFG.NGRAM_SIZE) {
+      if (!M.ngramSize[order]) M.ngramSize[order] = {};
+      for (let i = 1; i <= S.length - order; i++) {
+        const key = S.slice(i, i + order).join('');
+        incSz(M.ngramSize[order], key, S[i - 1]);
+      }
+    }
+
+    // ── NUMBER N-GRAMS ──
+    for (const order of CFG.NGRAM_NUM) {
+      if (!M.ngramNum[order]) M.ngramNum[order] = {};
+      for (let i = 1; i <= N.length - order; i++) {
+        const key = N.slice(i, i + order).join('-');
+        incNum(M.ngramNum[order], key, N[i - 1]);
+      }
+    }
+
+    // ── STREAK map ──
+    for (let i = 1; i < S.length; i++) {
+      const type = S[i];
+      let len = 1;
+      for (let j = i + 1; j < S.length && S[j] === type; j++) len++;
+      incSz(M.streak, type + '_' + Math.min(len, 6), S[i - 1]);
+      i += len - 1;
+    }
+
+    // ── REVERSAL map (5-window flips) ──
+    for (let i = 1; i <= S.length - 5; i++) {
+      const win = S.slice(i, i + 5);
+      let flips = 0;
+      for (let j = 1; j < win.length; j++) if (win[j] !== win[j - 1]) flips++;
+      incSz(M.reversal, 'f' + flips + '_' + win[0], S[i - 1]);
+    }
+
+    // ── FINGERPRINT (exact 10-length size pattern) ──
+    for (let i = 1; i <= S.length - CFG.FP_LEN; i++) {
+      const fp = S.slice(i, i + CFG.FP_LEN).join('');
+      incSz(M.fingerprint, fp, S[i - 1]);
+    }
+
+    // ── MOMENTUM map ──
+    for (let i = 1; i <= S.length - 6; i++) {
+      const recent = bigCount(S.slice(i, i + 3));
+      const prev = bigCount(S.slice(i + 3, i + 6));
+      incSz(M.momentum, 'm' + (recent - prev), S[i - 1]);
+    }
+
+    // ── SECTOR map ──
+    for (let i = 1; i < N.length; i++) {
+      const sec = N[i] <= 2 ? 'SL' : N[i] <= 4 ? 'SH' : N[i] <= 6 ? 'BL' : 'BH';
+      incSz(M.sector, sec, S[i - 1]);
+    }
+
+    // ── PAIR FREQUENCY ──
+    for (let i = 0; i < N.length - 1; i++) {
+      const key = N[i] + '_' + N[i + 1];
+      M.pairFreq[key] = (M.pairFreq[key] || 0) + 1;
+    }
+
+    // ── GAP analysis ──
+    for (let n = 0; n < 10; n++) {
+      const idx = [];
+      for (let i = 0; i < N.length; i++) if (N[i] === n) idx.push(i);
+      if (idx.length < 2) { M.gapMap[n] = { avg: N.length, last: idx.length ? idx[0] : -1 }; continue; }
+      const gaps = [];
+      for (let k = 1; k < idx.length; k++) gaps.push(idx[k] - idx[k - 1]);
+      M.gapMap[n] = {
+        avg: gaps.reduce((a, b) => a + b, 0) / gaps.length,
+        last: idx[0]
+      };
+    }
+  }
+
+  // ═══════════════ 35 PATTERN DETECTORS ═══════════════
+  // Each returns {size, weight, tag} or null
+
+  // ── TREND DETECTORS ──
+
+  function dShortTrend() {
+    const s = sz().slice(0, 5);
+    if (s.length < 4) return null;
+    const b = bigCount(s), r = b / s.length;
+    return { size: r >= 0.5 ? 'BIG' : 'SMALL', weight: Math.abs(r - 0.5) * 4.0, tag: 'short' };
+  }
+
+  function dMidTrend() {
+    const s = sz().slice(0, 15);
+    if (s.length < 10) return null;
+    const b = bigCount(s), r = b / s.length;
+    return { size: r >= 0.5 ? 'BIG' : 'SMALL', weight: Math.abs(r - 0.5) * 3.0, tag: 'mid' };
+  }
+
+  function dLongTrend() {
+    const s = sz().slice(0, 40);
+    if (s.length < 25) return null;
+    const b = bigCount(s), r = b / s.length;
+    if (r > 0.62) return { size: 'SMALL', weight: 2.8, tag: 'lRev' };
+    if (r < 0.38) return { size: 'BIG', weight: 2.8, tag: 'lRev' };
+    return { size: r >= 0.5 ? 'BIG' : 'SMALL', weight: 1.2, tag: 'long' };
+  }
+
+  function dMomentum() {
+    const s = sz();
+    if (s.length < 9) return null;
+    const b1 = bigCount(s.slice(0, 3));
+    const b2 = bigCount(s.slice(3, 6));
+    const b3 = bigCount(s.slice(6, 9));
+    const d1 = b1 - b2, d2 = b2 - b3;
+    if (d1 > 0 && d2 > 0) return { size: 'BIG', weight: 3.0, tag: 'momB' };
+    if (d1 < 0 && d2 < 0) return { size: 'SMALL', weight: 3.0, tag: 'momS' };
+    if (d1 > 0 && d2 < 0) return { size: 'SMALL', weight: 2.2, tag: 'momF' };
+    if (d1 < 0 && d2 > 0) return { size: 'BIG', weight: 2.2, tag: 'momF' };
+    return null;
+  }
+
+  function dTrendExhaustion() {
+    const s = sz().slice(0, 20);
+    if (s.length < 15) return null;
+    const b = bigCount(s), r = b / s.length;
+    if (r >= 0.7) return { size: 'SMALL', weight: 3.5, tag: 'exhS' };
+    if (r <= 0.3) return { size: 'BIG', weight: 3.5, tag: 'exhB' };
+    return null;
+  }
+
+  // ── PATTERN MATCHING ──
+
+  function dExactSuffix() {
+    const S = sz();
+    if (S.length < 6) return null;
+    for (let len = 6; len >= 3; len--) {
+      if (S.length < len + 2) continue;
+      const target = S.slice(0, len).join('');
+      let b = 0, sm = 0;
+      for (let i = len; i <= S.length - len; i++) {
+        if (S.slice(i, i + len).join('') === target) {
+          S[i - 1] === 'BIG' ? b++ : sm++;
+        }
+      }
+      if (b + sm > 0) {
+        return {
+          size: b >= sm ? 'BIG' : 'SMALL',
+          weight: (6.5 - len * 0.6) * Math.min(2, b + sm),
+          tag: 'exact' + len
+        };
+      }
+    }
+    return null;
+  }
+
+  function dSimilarity() {
+    const S = sz();
+    if (S.length < 10) return null;
+    let bW = 0, sW = 0, maxSim = 0, matches = 0;
+    for (let W = 4; W <= 8; W++) {
+      if (S.length < W + 2) continue;
+      const target = S.slice(0, W);
+      for (let i = 1; i <= S.length - W; i++) {
+        let m = 0;
+        for (let j = 0; j < W; j++) if (S[i + j] === target[j]) m++;
+        const sim = m / W;
+        if (sim >= 0.7) {
+          if (S[i - 1] === 'BIG') bW += sim;
+          else sW += sim;
+          if (sim > maxSim) maxSim = sim;
+          matches++;
+        }
+      }
+    }
+    if (!bW && !sW) return null;
+    return {
+      size: bW >= sW ? 'BIG' : 'SMALL',
+      weight: 4.5 * maxSim * Math.min(2, matches / 3),
+      tag: 'sim'
+    };
+  }
+
+  function dFingerprint() {
+    const S = sz();
+    if (S.length < CFG.FP_LEN + 1) return null;
+    const m = M.fingerprint[S.slice(0, CFG.FP_LEN).join('')];
+    if (!m || (m.BIG + m.SMALL) < 2) return null;
+    return {
+      size: m.BIG >= m.SMALL ? 'BIG' : 'SMALL',
+      weight: 3.5 * Math.min(2.5, (m.BIG + m.SMALL) / 3),
+      tag: 'fp'
+    };
+  }
+
+  function dMirror() {
+    const S = sz();
+    if (S.length < 8) return null;
+    for (let len = 4; len <= 6; len++) {
+      if (S.length < len + 2) continue;
+      const mirror = S.slice(0, len).map(flip).join('');
+      let b = 0, sm = 0;
+      for (let i = len; i <= S.length - len; i++) {
+        if (S.slice(i, i + len).join('') === mirror) {
+          S[i - 1] === 'BIG' ? b++ : sm++;
+        }
+      }
+      if (b + sm > 0) {
+        return {
+          size: b >= sm ? 'BIG' : 'SMALL',
+          weight: 2.8 * Math.min(2, b + sm),
+          tag: 'mirror'
+        };
+      }
+    }
+    return null;
+  }
+
+  function dPalindrome() {
+    const S = sz();
+    if (S.length < 6) return null;
+    const L = S.slice(0, 6);
+    let matches = 0;
+    if (L[0] === L[5]) matches++;
+    if (L[1] === L[4]) matches++;
+    if (L[2] === L[3]) matches++;
+    if (matches === 3) return { size: flip(L[5]), weight: 3.0, tag: 'sym' };
+    return null;
+  }
+
+  // ── CYCLE DETECTORS ──
+
+  function dWaveCycle() {
+    const S = sz();
+    if (S.length < 12) return null;
+    for (let c = 2; c <= 6; c++) {
+      if (S.length < c * 3) continue;
+      const ref = S.slice(0, c).join('');
+      let ok = true;
+      for (let k = 1; k < 3; k++) {
+        if (S.slice(k * c, (k + 1) * c).join('') !== ref) { ok = false; break; }
+      }
+      if (ok) {
+        const nextIdx = c % c; // after current cycle, repeat pattern
+        return {
+          size: S[(nextIdx + 1) % c] || flip(S[0]),
+          weight: 4.0,
+          tag: 'wave' + c
+        };
+      }
+    }
+    return null;
+  }
+
+  function dAlternation() {
+    const S = sz();
+    if (S.length < 8) return null;
+    let flips = 0;
+    const n = Math.min(9, S.length - 1);
+    for (let i = 1; i <= n; i++) if (S[i] !== S[i - 1]) flips++;
+    if (flips / n >= 0.8) return { size: flip(S[0]), weight: 4.2, tag: 'alt' };
+    if (flips / n <= 0.2) return { size: S[0], weight: 2.0, tag: 'consol' };
+    return null;
+  }
+
+  function dZigZag() {
+    const S = sz();
+    if (S.length < 8) return null;
+    const pairs = [];
+    for (let i = 0; i < 3; i++) pairs.push(S[i * 2] + S[i * 2 + 1]);
+    if (pairs[0] === pairs[1] && pairs[1] === pairs[2]) {
+      const nextPair = pairs[0] === 'BB' ? 'SS' : 'BB';
+      return { size: nextPair[0] === 'B' ? 'BIG' : 'SMALL', weight: 3.5, tag: 'zig' };
+    }
+    return null;
+  }
+
+  function dNumberCycle() {
+    const N = nm();
+    if (N.length < 20) return null;
+    const last = N[0];
+    const idx = [];
+    for (let i = 1; i < N.length; i++) if (N[i] === last) idx.push(i);
+    if (idx.length < 2) return null;
+    const gaps = [];
+    for (let k = 1; k < idx.length; k++) gaps.push(idx[k] - idx[k - 1]);
+    const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+    if (Math.abs(idx[0] - avg) <= 1) {
+      return { size: last >= 5 ? 'BIG' : 'SMALL', weight: 2.5, tag: 'ncyc' };
+    }
+    return null;
+  }
+
+  // ── STREAK DETECTORS ──
+
+  function dStreakBreak() {
+    const S = sz();
+    if (S.length < 4) return null;
+    let st = 1, type = S[0];
+    for (let i = 1; i < S.length; i++) {
+      if (S[i] === type) st++;
+      else break;
+    }
+    if (st >= 6) return { size: flip(type), weight: 5.5, tag: 'brk' + st };
+    if (st === 5) return { size: flip(type), weight: 5.0, tag: 'brk' + st };
+    if (st === 4) return { size: flip(type), weight: 4.2, tag: 'brk4' };
+    if (st === 3) return { size: flip(type), weight: 2.8, tag: 'brk3' };
+    if (st === 2) return { size: type, weight: 1.8, tag: 'cont2' };
+    return { size: type, weight: 1.0, tag: 'cont1' };
+  }
+
+  function dStreakMapConfirm() {
+    const S = sz();
+    if (S.length < 3) return null;
+    let st = 1, type = S[0];
+    for (let i = 1; i < S.length; i++) {
+      if (S[i] === type) st++;
+      else break;
+    }
+    const key = type + '_' + Math.min(st, 6);
+    const m = M.streak[key];
+    if (!m || (m.BIG + m.SMALL) < 3) return null;
+    return {
+      size: m.BIG >= m.SMALL ? 'BIG' : 'SMALL',
+      weight: 3.0 * Math.min(2, (m.BIG + m.SMALL) / 4),
+      tag: 'strMap'
+    };
+  }
+
+  function dPostBreak() {
+    const S = sz();
+    if (S.length < 10) return null;
+    let st = 1;
+    for (let i = 1; i < S.length; i++) {
+      if (S[i] === S[0]) st++;
+      else break;
+    }
+    if (st < 2) return null;
+    let b = 0, sm = 0;
+    for (let i = 1; i < S.length - st; i++) {
+      let run = 1, type = S[i];
+      for (let j = i + 1; j < S.length && S[j] === type; j++) run++;
+      if (run >= st && i > 0) {
+        S[i - 1] === 'BIG' ? b++ : sm++;
+      }
+    }
+    if (b + sm < 2) return null;
+    return {
+      size: b >= sm ? 'BIG' : 'SMALL',
+      weight: 2.5,
+      tag: 'pbrk'
+    };
+  }
+
+  function dCluster() {
+    const S = sz();
+    if (S.length < 5) return null;
+    let b = 0, s = 0;
+    for (let i = 0; i < 5; i++) S[i] >= 5 ? b++ : s++;
+    if (b === 5) return { size: 'SMALL', weight: 2.5, tag: 'cluB' };
+    if (s === 5) return { size: 'BIG', weight: 2.5, tag: 'cluS' };
+    return null;
+  }
+
+  // ── STATISTICAL EDGE ──
+
+  function dRecentMajority() {
+    const S = sz().slice(0, 6);
+    if (S.length < 5) return null;
+    const b = bigCount(S), r = b / S.length;
+    if (r >= 0.67) return { size: 'BIG', weight: 2.0, tag: 'rmB' };
+    if (r <= 0.33) return { size: 'SMALL', weight: 2.0, tag: 'rmS' };
+    return null;
+  }
+
+  function dMeanReversion() {
+    const S = sz().slice(0, 10);
+    if (S.length < 10) return null;
+    const b = bigCount(S);
+    if (b >= 8) return { size: 'SMALL', weight: 3.0, tag: 'revS' };
+    if (b <= 2) return { size: 'BIG', weight: 3.0, tag: 'revB' };
+    return null;
+  }
+
+  function dHotSize() {
+    const S = sz().slice(0, 15);
+    if (S.length < 15) return null;
+    const b = bigCount(S);
+    if (b >= 11) return { size: 'BIG', weight: 1.8, tag: 'hotB' };
+    if (b <= 4) return { size: 'SMALL', weight: 1.8, tag: 'hotS' };
+    return null;
+  }
+
+  function dColdSize() {
+    const S = sz();
+    if (S.length < 15) return null;
+    let lastB = -1, lastS = -1;
+    for (let i = 0; i < S.length; i++) {
+      if (lastB < 0 && S[i] === 'BIG') lastB = i;
+      if (lastS < 0 && S[i] === 'SMALL') lastS = i;
+    }
+    if (lastB > 4 && lastB > lastS + 3) return { size: 'BIG', weight: 2.0, tag: 'coldB' };
+    if (lastS > 4 && lastS > lastB + 3) return { size: 'SMALL', weight: 2.0, tag: 'coldS' };
+    return null;
+  }
+
+  function dFibonacci() {
+    const S = sz();
+    if (S.length < 10) return null;
+    let b = 0, s = 0;
+    [3, 5, 8].forEach(w => {
+      if (S.length < w) return;
+      const k = bigCount(S.slice(0, w));
+      const wt = w / 8;
+      if (k > w / 2) b += wt * (k / w);
+      else if (k < w / 2) s += wt * ((w - k) / w);
+    });
+    if (!b && !s) return null;
+    return {
+      size: b >= s ? 'BIG' : 'SMALL',
+      weight: Math.abs(b - s) * 3.0,
+      tag: 'fib'
+    };
+  }
+
+  function dGapOverdue() {
+    const N = nm();
+    if (N.length < 10) return null;
+    let b = 0, s = 0;
+    for (let n = 0; n < 10; n++) {
+      const g = M.gapMap[n];
+      if (!g) continue;
+      const sinceLast = g.last < 0 ? N.length : g.last;
+      const overdue = sinceLast / Math.max(1, g.avg);
+      if (overdue >= 1.5) {
+        if (n >= 5) b += overdue - 1;
+        else s += overdue - 1;
+      }
+    }
+    if (b === 0 && s === 0) return null;
+    return {
+      size: b >= s ? 'BIG' : 'SMALL',
+      weight: 2.2 * Math.min(2, Math.abs(b - s)),
+      tag: 'gap'
+    };
+  }
+
+  // ── NUMBER-LEVEL DETECTORS ──
+
+  function dNumberTransition() {
+    const N = nm();
+    if (N.length < 8) return null;
+    const last = N[0];
+    let b = 0, s = 0;
+    for (let i = 1; i < N.length; i++) {
+      if (N[i] === last) {
+        N[i - 1] >= 5 ? b++ : s++;
+      }
+    }
+    if (b + s < 2) return null;
+    return {
+      size: b >= s ? 'BIG' : 'SMALL',
+      weight: 2.5 * Math.min(2, (b + s) / 3),
+      tag: 'ntr'
+    };
+  }
+
+  function dSizeTransition() {
+    const S = sz();
+    if (S.length < 10) return null;
+    for (let len = 3; len <= 5; len++) {
+      if (S.length < len + 2) continue;
+      const target = S.slice(0, len).join('');
+      let b = 0, s = 0;
+      for (let i = len; i <= S.length - len; i++) {
+        if (S.slice(i, i + len).join('') === target) {
+          S[i - 1] === 'BIG' ? b++ : s++;
+        }
+      }
+      if (b + s >= 2) {
+        return {
+          size: b >= s ? 'BIG' : 'SMALL',
+          weight: 3.2 * Math.min(2, (b + s) / 3),
+          tag: 'str' + len
+        };
+      }
+    }
+    return null;
+  }
+
+  function dMarkovConsensus() {
+    const N = nm();
+    if (N.length < 4) return null;
+    let b = 0, s = 0, totalW = 0;
+    for (const order of CFG.MARKOV_ORDERS) {
+      if (N.length < order + 1) continue;
+      const state = N.slice(0, order).join('-');
+      const m = M.markovSize[order] && M.markovSize[order][state];
+      if (!m) continue;
+      const tot = m.BIG + m.SMALL;
+      if (tot < 2) continue;
+      const w = (order / 4) * (tot / (tot + 3));
+      if (m.BIG > m.SMALL) b += w * (m.BIG / tot);
+      else if (m.SMALL > m.BIG) s += w * (m.SMALL / tot);
+      totalW += w;
+    }
+    if (!totalW) return null;
+    return {
+      size: b >= s ? 'BIG' : 'SMALL',
+      weight: Math.abs(b - s) / Math.max(0.01, b + s) * 4.5,
+      tag: 'mkov'
+    };
+  }
+
+  function dNgramConsensus() {
+    const S = sz();
+    if (S.length < 4) return null;
+    let b = 0, s = 0;
+    for (const order of CFG.NGRAM_SIZE) {
+      if (S.length < order + 1) continue;
+      const key = S.slice(0, order).join('');
+      const m = M.ngramSize[order] && M.ngramSize[order][key];
+      if (!m) continue;
+      const tot = m.BIG + m.SMALL;
+      if (tot < 2) continue;
+      const w = (order / 10) * (tot / (tot + 2));
+      if (m.BIG > m.SMALL) b += w * (m.BIG / tot);
+      else if (m.SMALL > m.BIG) s += w * (m.SMALL / tot);
+    }
+    if (!b && !s) return null;
+    return {
+      size: b >= s ? 'BIG' : 'SMALL',
+      weight: Math.abs(b - s) / Math.max(0.01, b + s) * 4.0,
+      tag: 'ngram'
+    };
+  }
+
+  function dSectorBias() {
+    const N = nm();
+    if (N.length < 8) return null;
+    const counts = { SL: 0, SH: 0, BL: 0, BH: 0 };
+    N.slice(0, 8).forEach(n => {
+      counts[n <= 2 ? 'SL' : n <= 4 ? 'SH' : n <= 6 ? 'BL' : 'BH']++;
+    });
+    const top = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+    const lowSectors = top === 'SL' || top === 'SH';
+    return {
+      size: lowSectors ? 'SMALL' : 'BIG',
+      weight: 1.6,
+      tag: 'sec'
+    };
+  }
+
+  function dParity() {
+    const N = nm().slice(0, 12);
+    if (N.length < 10) return null;
+    const odd = N.filter(n => n % 2 === 1).length;
+    if (odd >= 9) return { size: 'SMALL', weight: 1.8, tag: 'parO' };
+    if (odd <= 3) return { size: 'BIG', weight: 1.8, tag: 'parE' };
+    return null;
+  }
+
+  function dDigitBias() {
+    const N = nm().slice(0, 12);
+    if (N.length < 12) return null;
+    const b = N.filter(x => x >= 5).length;
+    const r = b / N.length;
+    if (r >= 0.72) return { size: 'SMALL', weight: 1.8, tag: 'dbS' };
+    if (r <= 0.28) return { size: 'BIG', weight: 1.8, tag: 'dbB' };
+    return null;
+  }
+
+  // ── META DETECTORS ──
+
+  function dRecentCorrection() {
+    if (outcomes.length < 3) return null;
+    const last3 = outcomes.slice(-3);
+    const wrong = last3.filter(o => !o.correct).length;
+    if (wrong < 2) return null;
+    return {
+      size: flip(last3[last3.length - 1].predictedSize),
+      weight: 3.0 * (wrong / 3),
+      tag: 'correct'
+    };
+  }
+
+  function dReversalMap() {
+    const S = sz();
+    if (S.length < 7) return null;
+    const win = S.slice(0, 5);
+    let f = 0;
+    for (let i = 1; i < win.length; i++) if (win[i] !== win[i - 1]) f++;
+    const m = M.reversal['f' + f + '_' + win[0]];
+    if (!m || (m.BIG + m.SMALL) < 3) return null;
+    return {
+      size: m.BIG >= m.SMALL ? 'BIG' : 'SMALL',
+      weight: 2.5,
+      tag: 'revmap'
+    };
+  }
+
+  function dMomentumMap() {
+    const S = sz();
+    if (S.length < 10) return null;
+    const b1 = bigCount(S.slice(0, 3));
+    const b2 = bigCount(S.slice(3, 6));
+    const m = M.momentum['m' + (b1 - b2)];
+    if (!m || (m.BIG + m.SMALL) < 3) return null;
+    return {
+      size: m.BIG >= m.SMALL ? 'BIG' : 'SMALL',
+      weight: 2.2,
+      tag: 'momMap'
+    };
+  }
+
+  // ═══════════════ ENSEMBLE ═══════════════
+  function runEnsemble() {
+    const dets = [
+      dShortTrend(), dMidTrend(), dLongTrend(), dMomentum(), dTrendExhaustion(),
+      dExactSuffix(), dSimilarity(), dFingerprint(), dMirror(), dPalindrome(),
+      dWaveCycle(), dAlternation(), dZigZag(), dNumberCycle(),
+      dStreakBreak(), dStreakMapConfirm(), dPostBreak(), dCluster(),
+      dRecentMajority(), dMeanReversion(), dHotSize(), dColdSize(),
+      dFibonacci(), dGapOverdue(),
+      dNumberTransition(), dSizeTransition(), dMarkovConsensus(),
+      dNgramConsensus(), dSectorBias(), dParity(), dDigitBias(),
+      dRecentCorrection(), dReversalMap(), dMomentumMap()
+    ];
+
+    let bV = 0, sV = 0, totalW = 0, active = 0, bC = 0, sC = 0;
+    for (const d of dets) {
+      if (!d || !d.size || d.weight <= 0) continue;
+      // adaptive weighting
+      const perf = detPerf[d.tag];
+      let mult = 1.0;
+      if (perf && (perf.hit + perf.miss) >= 5) {
+        const acc = perf.hit / (perf.hit + perf.miss);
+        mult = clamp(0.5 + acc, 0.4, 1.8);
+      }
+      const w = d.weight * mult;
+      totalW += w;
+      active++;
+      if (d.size === 'BIG') { bV += w; bC++; }
+      else { sV += w; sC++; }
+    }
+
+    if (totalW === 0) return { size: 'BIG', confidence: 50, margin: 0, active: 0 };
+
+    const margin = Math.abs(bV - sV) / totalW;
+    const winners = Math.max(bC, sC);
+    const agreement = active ? winners / active : 0.5;
+    let conf = 50 + margin * 25 + (agreement - 0.5) * 18;
+    conf = clamp(Math.round(conf), 50, 88);
+
+    return {
+      size: bV >= sV ? 'BIG' : 'SMALL',
+      confidence: conf,
+      margin: margin,
+      active: active,
+      bV: bV,
+      sV: sV
+    };
+  }
+
+  function getClarity() {
+    const S = sz().slice(0, 20);
+    if (S.length < 12) return 0.5;
+    let f = 0;
+    for (let i = 1; i < S.length; i++) if (S[i] !== S[i - 1]) f++;
+    return 1 - f / (S.length - 1);
+  }
+
+  // ═══════════════ SKIP ═══════════════
+  function shouldSkip(ens, clarity) {
+    if (ens.active < CFG.SKIP_ACTIVE_MIN) return { skip: true, reason: 'NO_SIGNAL' };
+    if (ens.margin < CFG.SKIP_MARGIN_MIN) return { skip: true, reason: 'LOW_MARGIN' };
+    if (clarity < CFG.SKIP_CLARITY_MIN && ens.margin < 0.05) return { skip: true, reason: 'CHOPPY' };
+    return { skip: false, reason: null };
+  }
+
+  // ═══════════════ NUMBER PICKER ═══════════════
+  function getRecentPredicted(windowSize) {
+    const recent = [];
+    const order = ledgerOrder.slice(-windowSize);
+    for (const p of order) {
+      const e = ledger[p];
+      if (e && e.num !== null && e.num !== undefined) recent.push(e.num);
+    }
+    return recent;
+  }
+
+  function pickNumber(size, period) {
+    const candidates = size === 'BIG' ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
+    const N = nm();
+    const recentNums = getRecentPredicted(CFG.ANTI_WINDOW_SOFT);
+    const strongNums = getRecentPredicted(CFG.ANTI_WINDOW_STRONG);
+
+    // Markov number votes
+    const markovVotes = new Array(10).fill(0);
+    for (const order of CFG.MARKOV_ORDERS) {
+      if (N.length < order + 1) continue;
+      const state = N.slice(0, order).join('-');
+      const m = M.markovNum[order] && M.markovNum[order][state];
+      if (!m) continue;
+      for (let n = 0; n < 10; n++) markovVotes[n] += m.nums[n] * order;
+    }
+
+    const scores = candidates.map(num => {
+      let score = 0;
+
+      // 1. Strong anti-repeat (last 3 predictions)
+      const strongIdx = strongNums.lastIndexOf(num);
+      if (strongIdx >= 0) {
+        const posAgo = strongNums.length - strongIdx;
+        score -= (4 - posAgo) * 6.0;   // -6, -12, -18
+      }
+
+      // 2. Soft anti-repeat (last 6 predictions)
+      const recentIdx = recentNums.lastIndexOf(num);
+      if (recentIdx >= 0 && strongIdx < 0) {
+        const posAgo = recentNums.length - recentIdx;
+        score -= (7 - posAgo) * 1.8;
+      }
+
+      // 3. Historical gap
+      const g = M.gapMap[num];
+      if (g) {
+        const sinceLast = g.last < 0 ? N.length : g.last;
+        if (sinceLast < 3) score -= (3 - sinceLast) * 2.5;
+        else if (sinceLast >= 4 && sinceLast <= 10) score += 2.0;
+        else if (sinceLast > 10) score += 4.0;
+      } else {
+        score += 3.0;  // never seen
+      }
+
+      // 4. Frequency balance
+      const freq = N.slice(0, 15).filter(x => x === num).length;
+      score += 1.5 - freq * 0.5;
+
+      // 5. Markov votes
+      score += markovVotes[num] * 0.9;
+
+      // 6. Pair frequency (last number → this number)
+      if (N.length > 0) {
+        const pairKey = N[0] + '_' + num;
+        score += (M.pairFreq[pairKey] || 0) * 1.2;
+      }
+
+      // 7. Period-seeded jitter (deterministic)
+      if (period) {
+        let seed = 0;
+        for (let i = 0; i < period.length; i++) seed = (seed * 31 + period.charCodeAt(i)) % 1000;
+        score += ((seed + num * 7) % 11) / 10 * 0.5;
+      }
+
+      // 8. Tiny random tiebreak
+      score += Math.random() * 0.05;
+
+      return { num, score };
+    });
+
+    scores.sort((a, b) => b.score - a.score);
+
+    // Force rotation
+    let best = scores[0].num;
+    const lastPred = recentNums.length ? recentNums[recentNums.length - 1] : -1;
+
+    if (best === lastPred && scores[1]) best = scores[1].num;
+    if (strongNums.slice(-2).indexOf(best) >= 0 && scores[2]) best = scores[2].num;
+
+    return best;
+  }
+
+  // ═══════════════ MAIN PIPELINE ═══════════════
+  function update(draws) {
+    try {
+      history = (draws || []).map(d => {
+        const n = parseInt(d.num, 10);
+        const safeN = (isNaN(n) || n < 0 || n > 9) ? 0 : n;
+        return { num: safeN, size: safeN >= 5 ? 'BIG' : 'SMALL', issue: d.issue };
+      });
+      buildMatrices();
+    } catch (e) {
+      console.error('[PATTERN_AI] update error:', e);
+    }
+  }
+
+  function predict(period) {
+    try {
+      if (history.length < CFG.MIN_HISTORY) {
+        return { skip: true, reason: 'WARMUP', size: 'SKIP', num: null, confidence: 0, margin: 0, active: 0 };
+      }
+
+      // Cache hit
+      if (period && ledger[period]) {
+        const e = ledger[period];
+        if (e.size === 'SKIP') {
+          return { skip: true, reason: 'CACHED', size: 'SKIP', num: null, confidence: e.conf, margin: 0, active: 0 };
+        }
+        return { skip: false, reason: null, size: e.size, num: e.num, confidence: e.conf, margin: 0, active: 0 };
+      }
+
+      const ens = runEnsemble();
+      const clarity = getClarity();
+      const decision = shouldSkip(ens, clarity);
+
+      if (decision.skip) {
+        if (period) {
+          ledger[period] = { num: null, size: 'SKIP', conf: ens.confidence };
+          ledgerOrder.push(period);
+          trimLedger();
+        }
+        return {
+          skip: true, reason: decision.reason, size: 'SKIP', num: null,
+          confidence: ens.confidence, margin: ens.margin, active: ens.active
+        };
+      }
+
+      const num = pickNumber(ens.size, period);
+      if (period) {
+        ledger[period] = { num, size: ens.size, conf: ens.confidence };
+        ledgerOrder.push(period);
+        trimLedger();
+      }
+      return {
+        skip: false, reason: null, size: ens.size, num,
+        confidence: ens.confidence, margin: ens.margin, active: ens.active
+      };
+    } catch (e) {
+      console.error('[PATTERN_AI] predict error:', e);
+      return { skip: true, reason: 'ERROR', size: 'SKIP', num: null, confidence: 0, margin: 0, active: 0 };
+    }
+  }
+
+  function trimLedger() {
+    while (ledgerOrder.length > CFG.LEDGER_MAX) {
+      delete ledger[ledgerOrder.shift()];
+    }
+  }
+
+  function recordOutcome(period, actualNum, prediction) {
+    try {
+      if (!prediction || prediction.skip) return;
+      const actualSize = actualNum >= 5 ? 'BIG' : 'SMALL';
+      const correct = actualSize === prediction.size;
+      outcomes.push({
+        period,
+        predictedSize: prediction.size,
+        actual: actualSize,
+        correct
+      });
+      if (outcomes.length > 15) outcomes.shift();
+    } catch (e) {
+      console.error('[PATTERN_AI] recordOutcome error:', e);
+    }
+  }
+
+  function selfTest() {
+    const fake = Array.from({ length: 60 }, (_, i) => ({
+      num: (i * 7 + 3) % 10,
+      issue: String(202412071000 + i)
+    }));
+    update(fake);
+    console.log('=== PATTERN_AI SELF TEST ===');
+    for (let i = 0; i < 3; i++) {
+      const p = predict(String(202412071100 + i));
+      console.log('Period', 202412071100 + i, '→', p);
+    }
+    console.log('=== TEST COMPLETE ===');
+  }
+
+  return { update, predict, recordOutcome, selfTest };
+})();

@@ -1,0 +1,551 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account profile, unique permanent AERIX device binding, and subscription access state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name or handle.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "password"],
+          "description": "Authentication provider used by the account."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Permanent unique AERIX Device ID bound to this account.",
+          "minLength": 15,
+          "maxLength": 20,
+          "pattern": "^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$"
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether terminal sound alerts are enabled."
+        },
+        "subscriptionPlan": {
+          "type": "string",
+          "enum": ["none", "1h_129", "1d_259", "custom"],
+          "description": "Currently assigned subscription plan tier."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["inactive", "active", "expired", "revoked"],
+          "description": "Current subscription access status."
+        },
+        "subscriptionActivatedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when subscription was activated (0 if never)."
+        },
+        "subscriptionExpiresAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when subscription expires (0 if inactive)."
+        },
+        "activatedBy": {
+          "type": "string",
+          "description": "Admin email that activated or modified subscription.",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "isSuspended": {
+          "type": "boolean",
+          "description": "Whether the account has been suspended by admin."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent user login."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "authProvider",
+        "deviceId",
+        "soundEnabled",
+        "subscriptionPlan",
+        "subscriptionStatus",
+        "subscriptionActivatedAtMs",
+        "subscriptionExpiresAtMs",
+        "activatedBy",
+        "isSuspended",
+        "lastLoginAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SettledRound": {
+      "title": "SettledRound",
+      "description": "A settled 1M WinGo prediction and outcome record owned by a user.",
+      "type": "object",
+      "properties": {
+        "roundId": {
+          "type": "string",
+          "description": "Unique WinGo 1M issue number identifier.",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[0-9]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "issueNumber": {
+          "type": "string",
+          "description": "Full WinGo 1M issue period ID.",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[0-9]+$"
+        },
+        "period3": {
+          "type": "string",
+          "description": "Last 3 digits of issue number.",
+          "minLength": 1,
+          "maxLength": 6,
+          "pattern": "^[0-9]+$"
+        },
+        "prediction": {
+          "type": "string",
+          "enum": ["BIG", "SMALL"],
+          "description": "10,000-Model Ensemble final BIG/SMALL verdict."
+        },
+        "predNum": {
+          "type": "integer",
+          "description": "Primary overdue predicted digit (0-9)."
+        },
+        "predNum2": {
+          "type": "integer",
+          "description": "Opposite-side predicted digit (0-9)."
+        },
+        "actualNum": {
+          "type": "integer",
+          "description": "Actual settled WinGo 1M digit (0-9)."
+        },
+        "actualFamily": {
+          "type": "string",
+          "enum": ["BIG", "SMALL"],
+          "description": "Actual settled BIG/SMALL classification."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["win", "loss", "jackpot", "skipped"],
+          "description": "Settled result category (skipped if volatility/risk defense skipped the period; jackpot only when verified from an authoritative result source)."
+        },
+        "streakAtSettle": {
+          "type": "integer",
+          "description": "Consecutive win streak after settling this round."
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Ensemble confidence/energy score (0-100)."
+        },
+        "settledTimeLabel": {
+          "type": "string",
+          "description": "Human-readable time string when round settled.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when round record was stored."
+        }
+      },
+      "required": [
+        "roundId",
+        "uid",
+        "issueNumber",
+        "period3",
+        "prediction",
+        "predNum",
+        "predNum2",
+        "actualNum",
+        "actualFamily",
+        "outcome",
+        "streakAtSettle",
+        "confidence",
+        "settledTimeLabel",
+        "createdAt"
+      ]
+    },
+    "SubscriptionRequest": {
+      "title": "SubscriptionRequest",
+      "description": "User subscription activation request submitted for admin review and approval.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Unique request document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Requesting user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Requesting user email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Requesting user display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Bound AERIX Device ID.",
+          "minLength": 15,
+          "maxLength": 20,
+          "pattern": "^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$"
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["1h_129", "1d_259"],
+          "description": "Requested subscription plan identifier."
+        },
+        "amountInr": {
+          "type": "integer",
+          "description": "Plan price in INR (129 or 259)."
+        },
+        "paymentRef": {
+          "type": "string",
+          "description": "Optional UTR / UPI transaction reference or note.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Admin review status."
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional note from admin on approval/rejection.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Admin email who reviewed the request.",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when request was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when request was last updated."
+        }
+      },
+      "required": [
+        "requestId",
+        "uid",
+        "email",
+        "displayName",
+        "deviceId",
+        "planId",
+        "amountInr",
+        "paymentRef",
+        "status",
+        "adminNote",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Admin-managed UPI payment ID and QR scanner display configuration.",
+      "type": "object",
+      "properties": {
+        "configId": {
+          "type": "string",
+          "description": "Fixed configuration document identifier ('payment').",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "upiId": {
+          "type": "string",
+          "description": "Admin UPI ID for receiving subscription payments.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "payeeName": {
+          "type": "string",
+          "description": "Account holder name shown on payment screen.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "qrImageUrl": {
+          "type": "string",
+          "description": "QR scanner image URL (https/data image).",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "instructions": {
+          "type": "string",
+          "description": "Payment verification instructions shown to users.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Admin email that saved payment config.",
+          "minLength": 1,
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of config update."
+        }
+      },
+      "required": [
+        "configId",
+        "upiId",
+        "payeeName",
+        "qrImageUrl",
+        "instructions",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized admin role registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Admin email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "LicenseKey": {
+      "title": "LicenseKey",
+      "description": "Admin-generated activation license key with configurable device limit and duration.",
+      "type": "object",
+      "properties": {
+        "keyCode": {
+          "type": "string",
+          "description": "Unique uppercase activation key code.",
+          "minLength": 8,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional admin label or campaign tag.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Subscription access duration granted upon redemption in minutes."
+        },
+        "maxDevices": {
+          "type": "integer",
+          "description": "Maximum number of unique AERIX Device IDs allowed to redeem this key."
+        },
+        "usedCount": {
+          "type": "integer",
+          "description": "Number of unique devices that have redeemed this key."
+        },
+        "isRevoked": {
+          "type": "boolean",
+          "description": "Whether admin has disabled/revoked further redemptions of this key."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Admin email that created the license key.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when key was generated."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when key was last updated."
+        }
+      },
+      "required": [
+        "keyCode",
+        "label",
+        "durationMinutes",
+        "maxDevices",
+        "usedCount",
+        "isRevoked",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KeyRedemption": {
+      "title": "KeyRedemption",
+      "description": "Individual device redemption record under a license key.",
+      "type": "object",
+      "properties": {
+        "keyCode": {
+          "type": "string",
+          "description": "Parent license key code.",
+          "minLength": 8,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the redeeming user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Email of the redeeming user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Permanent AERIX Device ID that redeemed the key.",
+          "minLength": 15,
+          "maxLength": 20,
+          "pattern": "^AERIX-[A-Z0-9]{4}-[A-Z0-9]{4}$"
+        },
+        "activatedAtMs": {
+          "type": "integer",
+          "description": "Epoch ms when the key activated this device."
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "description": "Epoch ms when the key-granted access expires."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when redemption occurred."
+        }
+      },
+      "required": [
+        "keyCode",
+        "uid",
+        "email",
+        "deviceId",
+        "activatedAtMs",
+        "expiresAtMs",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "User profile, permanent AERIX Device ID, and admin-controlled subscription state."
+    },
+    "/users/{userId}/rounds/{roundId}": {
+      "schema": {
+        "$ref": "#/entities/SettledRound"
+      },
+      "description": "User settled 1M prediction history rounds."
+    },
+    "/subscriptionRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/SubscriptionRequest"
+      },
+      "description": "Subscription plan activation requests submitted by users for admin approval."
+    },
+    "/appConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/PaymentConfig"
+      },
+      "description": "Admin-managed payment UPI ID and QR scanner settings."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Verified administrator role records managed by the bootstrapped owner."
+    },
+    "/licenseKeys/{keyCode}": {
+      "schema": {
+        "$ref": "#/entities/LicenseKey"
+      },
+      "description": "Admin-generated instant activation license keys with device quotas and durations."
+    },
+    "/licenseKeys/{keyCode}/redemptions/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/KeyRedemption"
+      },
+      "description": "Device-bound key redemption ledger preventing duplicate device reuse and enforcing maxDevices."
+    }
+  }
+}

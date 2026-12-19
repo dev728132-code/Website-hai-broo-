@@ -1,0 +1,8 @@
+{
+  "name": "Remix GOJO ULTRA V1 · AERIX AI QUANTUM",
+  "description": "GOJO ULTRA V1 AI Prediction Terminal featuring a 900-Model Ensemble Engine, live WinGo 1M data feed, Firebase Auth, and Firestore history sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
